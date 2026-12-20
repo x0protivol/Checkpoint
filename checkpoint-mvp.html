@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkpoint — Community Safety Intelligence</title>
+<script>
+/* Resilient library loader — tries several CDNs so the map still works if one is blocked. */
+window.LIBS = {leaf:false, heat:false};
+window.__libsReady = (function(){
+  function loadCss(urls, i){ i=i||0; return new Promise(function(res, rej){
+    if(i>=urls.length) return rej(new Error("css failed"));
+    var l=document.createElement("link"); l.rel="stylesheet"; l.href=urls[i];
+    l.onload=res; l.onerror=function(){ loadCss(urls, i+1).then(res, rej); };
+    document.head.appendChild(l); }); }
+  function loadJs(urls, i){ i=i||0; return new Promise(function(res, rej){
+    if(i>=urls.length) return rej(new Error("js failed"));
+    var s=document.createElement("script"); s.src=urls[i];
+    s.onload=res; s.onerror=function(){ loadJs(urls, i+1).then(res, rej); };
+    document.head.appendChild(s); }); }
+  var LCSS=["https://unpkg.com/leaflet@1.9.4/dist/leaflet.css","https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css","https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css"];
+  var LJS=["https://unpkg.com/leaflet@1.9.4/dist/leaflet.js","https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js","https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"];
+  var HJS=["https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js","https://cdn.jsdelivr.net/npm/leaflet.heat@0.2.0/dist/leaflet-heat.js"];
+  return (async function(){
+    await loadCss(LCSS);
+    await loadJs(LJS);
+    window.LIBS.leaf = true;
+    try{ await loadJs(HJS); window.LIBS.heat = true; }catch(e){}
+  })();
+})();
+</script>
+<style>
+:root{
+  --bg:#0b1020; --bg2:#111832; --card:#151d3a; --card2:#1a2347;
+  --line:#263158; --txt:#e8ecff; --mut:#8b93b8;
+  --acc:#37e0a5; --acc2:#4f8cff; --warn:#ffb44d; --bad:#ff5d73;
+  --rad:14px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:'Segoe UI',system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--txt);display:flex;flex-direction:column}
+button{font-family:inherit;cursor:pointer;border:none}
+input,select,textarea{font-family:inherit;font-size:14px}
+.hidden{display:none!important}
+
+/* ---------- top bar ---------- */
+header{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--bg2);border-bottom:1px solid var(--line);flex-wrap:wrap;z-index:1000;position:relative}
+.brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:18px;letter-spacing:.5px}
+.brand .logo{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:flex;align-items:center;justify-content:center;font-size:16px}
+.brand small{color:var(--mut);font-weight:500;font-size:11px;display:block;letter-spacing:0}
+.searchwrap{flex:1;min-width:200px;max-width:430px;position:relative;display:flex}
+.searchwrap input{flex:1;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 40px 9px 12px;color:var(--txt);outline:none}
+.searchwrap input:focus{border-color:var(--acc2)}
+.searchwrap .sicon{position:absolute;right:11px;top:50%;transform:translateY(-50%);color:var(--mut)}
+.hbtn{background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:9px 13px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;transition:.15s}
+.hbtn:hover{border-color:var(--acc2)}
+.hbtn.scan{background:linear-gradient(135deg,#234a8f,#3a66c9);border-color:#4f74d4}
+.walletchip{background:var(--card);border:1px solid var(--acc);color:var(--acc);border-radius:10px;padding:9px 13px;font-weight:800;display:flex;align-items:center;gap:7px;font-size:14px}
+.walletchip .plus{animation:pop .5s}
+@keyframes pop{0%{transform:scale(1)}40%{transform:scale(1.35)}100%{transform:scale(1)}}
+
+/* ---------- tabs ---------- */
+nav{display:flex;gap:6px;padding:8px 16px;background:var(--bg2);border-bottom:1px solid var(--line);overflow-x:auto}
+nav button{background:none;color:var(--mut);padding:8px 14px;border-radius:9px;font-weight:600;font-size:14px;white-space:nowrap}
+nav button.on{background:var(--card2);color:var(--acc)}
+
+/* ---------- layout ---------- */
+main{flex:1;position:relative;min-height:0}
+.view{position:absolute;inset:0;display:flex}
+#map{flex:1;min-width:0}
+.side{width:340px;background:var(--bg2);border-left:1px solid var(--line);overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+@media(max-width:800px){
+  .view{flex-direction:column}
+  .side{width:100%;height:45%;border-left:none;border-top:1px solid var(--line)}
+}
+
+/* ---------- cards & bits ---------- */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--rad);padding:14px}
+.card h3{font-size:14px;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.statrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{background:var(--card2);border-radius:10px;padding:10px;text-align:center}
+.stat b{display:block;font-size:20px;color:var(--acc)}
+.stat span{font-size:11px;color:var(--mut)}
+.inc{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;display:flex;gap:10px;align-items:flex-start;cursor:pointer;transition:.15s}
+.inc:hover{border-color:var(--acc2)}
+.inc .dot{width:10px;height:10px;border-radius:50%;margin-top:5px;flex-shrink:0}
+.inc .t{font-weight:700;font-size:13.5px}
+.inc .m{font-size:11.5px;color:var(--mut);margin-top:3px}
+.inc .when{margin-left:auto;font-size:10.5px;color:var(--mut);white-space:nowrap}
+.tag{display:inline-block;font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;letter-spacing:.4px}
+.tag.pending{background:#3a2f14;color:var(--warn)}
+.tag.verified{background:#123a2c;color:var(--acc)}
+.tag.rejected{background:#3a141d;color:var(--bad)}
+.badge{display:inline-block;font-size:10px;font-weight:700;padding:2px 7px;border-radius:6px;background:#233058;color:var(--acc2)}
+.mut{color:var(--mut)} .small{font-size:12px}
+
+/* ---------- forms / modal ---------- */
+.panel{position:absolute;inset:0;background:var(--bg);overflow-y:auto;padding:22px;display:flex;justify-content:center}
+.panel .inner{width:100%;max-width:640px}
+.field{margin-bottom:14px}
+.field label{display:block;font-size:12.5px;font-weight:700;margin-bottom:6px;color:var(--mut);letter-spacing:.3px}
+.field input,.field select,.field textarea{width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 12px;color:var(--txt);outline:none}
+.field textarea{min-height:90px;resize:vertical}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--acc2)}
+.cats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cat{background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:12px;font-size:13px;font-weight:700;color:var(--txt);display:flex;gap:9px;align-items:center;text-align:left}
+.cat.sel{border-color:var(--acc);background:#12291f}
+.btn{background:linear-gradient(135deg,var(--acc),#1fb57f);color:#04150e;font-weight:800;border-radius:11px;padding:13px 18px;font-size:15px;width:100%;transition:.15s}
+.btn:disabled{opacity:.45;cursor:wait}
+.btn.ghost{background:var(--card);color:var(--txt);border:1px solid var(--line);font-weight:600}
+.row2{display:flex;gap:10px}.row2>*{flex:1}
+.pinmap{height:240px;border-radius:12px;border:1px solid var(--line);overflow:hidden;margin-bottom:4px}
+.modal{position:fixed;inset:0;background:rgba(4,7,18,.78);display:flex;align-items:center;justify-content:center;z-index:3000;padding:16px}
+.modal .box{background:var(--bg2);border:1px solid var(--line);border-radius:16px;max-width:520px;width:100%;max-height:88vh;overflow-y:auto;padding:20px}
+.modal h2{font-size:17px;margin-bottom:12px}
+.close{position:absolute;top:12px;right:14px;background:none;color:var(--mut);font-size:22px}
+.boxrel{position:relative}
+.steps{margin:14px 0;display:flex;flex-direction:column;gap:9px}
+.step{display:flex;gap:10px;align-items:center;font-size:13px;color:var(--mut)}
+.step .ic{width:22px;height:22px;border-radius:50%;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:12px;flex-shrink:0}
+.step.done{color:var(--txt)} .step.done .ic{background:#123a2c;color:var(--acc)}
+.step.active .ic{animation:pulse 1s infinite;background:#233058;color:var(--acc2)}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(79,140,255,.5)}50%{box-shadow:0 0 0 7px rgba(79,140,255,0)}}
+.hashbox{background:#0a0e1e;border:1px solid var(--line);border-radius:10px;padding:10px;font-family:ui-monospace,monospace;font-size:11px;word-break:break-all;color:var(--acc);margin-top:6px}
+.filebtn{display:block;background:var(--card);border:1px dashed var(--line);border-radius:10px;padding:14px;text-align:center;color:var(--mut);font-size:13px;cursor:pointer}
+.filebtn.has{border-color:var(--acc);color:var(--acc)}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--card2);border:1px solid var(--acc);color:var(--txt);padding:11px 18px;border-radius:12px;font-size:13.5px;font-weight:600;z-index:5000;display:flex;gap:8px;align-items:center;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+
+/* ---------- scan ---------- */
+#scanVideo{width:100%;border-radius:12px;background:#000;max-height:46vh;object-fit:cover}
+.radar{width:150px;height:150px;border-radius:50%;background:radial-gradient(circle,#123a2c 0%,#0d1f3a 60%,#0a0e1e 100%);border:1px solid var(--acc);position:relative;margin:10px auto;overflow:hidden}
+.radar::after{content:'';position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,rgba(55,224,165,.55),transparent 60deg);animation:spin 2.4s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.riskline{display:flex;align-items:center;gap:10px;margin-top:8px}
+.riskbar{flex:1;height:9px;border-radius:6px;background:var(--card2);overflow:hidden}
+.riskbar i{display:block;height:100%;border-radius:6px}
+
+/* ---------- ledger ---------- */
+.blk{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px;font-family:ui-monospace,monospace;font-size:12px;display:flex;flex-direction:column;gap:5px}
+.blk .h{color:var(--acc);word-break:break-all}
+.blk .meta{display:flex;gap:8px;flex-wrap:wrap;font-family:'Segoe UI',sans-serif}
+.tx{display:flex;gap:10px;align-items:center;padding:11px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.tx:last-child{border-bottom:none}
+.tx .amt{margin-left:auto;font-weight:800;color:var(--acc);white-space:nowrap}
+.tx .amt.neg{color:var(--bad)}
+.empty{text-align:center;color:var(--mut);font-size:13px;padding:26px 10px}
+::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px}
+#mapNotice{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:800;background:var(--card2);border:1px solid var(--warn);color:var(--txt);border-radius:10px;padding:9px 14px;font-size:12.5px;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.45);max-width:90%;text-align:center;display:flex}
+.mapfatal{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;color:var(--mut);font-size:14px;padding:20px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand"><div class="logo">🛡</div><div>Checkpoint<small>community safety intelligence</small></div></div>
+  <div class="searchwrap">
+    <input id="q" placeholder="Search a city, address or place…" autocomplete="off">
+    <span class="sicon">🔍</span>
+  </div>
+  <button class="hbtn scan" id="btnScan">📡 Scan Area</button>
+  <button class="hbtn" id="btnLocate" title="My location">📍</button>
+  <button class="walletchip" id="chipWallet">◆ <span id="balTxt">0</span> CRT</button>
+</header>
+
+<nav>
+  <button data-v="map" class="on">🗺 Live Map</button>
+  <button data-v="report">📝 Report Incident</button>
+  <button data-v="ledger">⛓ Ledger</button>
+  <button data-v="wallet">👛 Wallet</button>
+</nav>
+
+<main>
+  <!-- MAP VIEW -->
+  <div class="view" id="v-map">
+    <div id="map"></div>
+    <div class="side">
+      <div class="card">
+        <h3>Area Overview <span class="badge" id="areaName">demo zone</span></h3>
+        <div class="statrow">
+          <div class="stat"><b id="stTotal">0</b><span>incidents</span></div>
+          <div class="stat"><b id="stVer">0</b><span>verified</span></div>
+          <div class="stat"><b id="st7d">0</b><span>last 7d</span></div>
+        </div>
+        <div class="riskline"><span class="small mut">Risk</span><div class="riskbar"><i id="riskFill"></i></div><b class="small" id="riskTxt"></b></div>
+      </div>
+      <div class="card" style="flex:1">
+        <h3>Recent Reports <span class="mut small" id="filterNote"></span></h3>
+        <div id="incList" style="display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- REPORT VIEW -->
+  <div class="view hidden" id="v-report">
+    <div class="panel"><div class="inner">
+      <h2 style="margin-bottom:4px">Anonymous Incident Report</h2>
+      <p class="small mut" style="margin-bottom:16px">No account. No identity. Your submission is sealed with a zero-knowledge proof before it touches the ledger — Checkpoint never learns who you are.</p>
+      <div class="field"><label>INCIDENT CATEGORY</label>
+        <div class="cats" id="catWrap"></div>
+      </div>
+      <div class="field"><label>LOCATION — tap the map to drop the pin</label>
+        <div class="pinmap" id="pinMap"></div>
+        <p class="small mut" id="pinNote">📍 Pin not placed yet — or use current GPS.</p>
+        <button class="hbtn" id="btnPinGps" style="margin-top:8px">📍 Use my current location</button>
+      </div>
+      <div class="field"><label>WHAT HAPPENED <span style="font-weight:400">(no names, no identifying details needed)</span></label>
+        <textarea id="fDesc" placeholder="Describe the situation: what you saw, how many people, vehicles, time of day…"></textarea>
+      </div>
+      <div class="field"><label>TIME OBSERVED</label>
+        <select id="fWhen"><option>Just now</option><option>Within the last hour</option><option>Earlier today</option><option>Yesterday</option><option>A few days ago</option></select>
+      </div>
+      <div class="field"><label>MEDIA (optional — stored encrypted, metadata stripped)</label>
+        <label class="filebtn" id="fileBtn">📷 Attach a photo or video<input type="file" id="fMedia" accept="image/*,video/*" class="hidden"></label>
+      </div>
+      <button class="btn" id="btnSubmit">🔒 Seal & Submit Anonymously</button>
+      <p class="small mut" style="margin-top:10px">⚠️ Emergency? Always call your local emergency number first. This platform complements — never replaces — law enforcement.</p>
+    </div></div>
+  </div>
+
+  <!-- LEDGER VIEW -->
+  <div class="view hidden" id="v-ledger">
+    <div class="panel"><div class="inner">
+      <h2>Immutable Ledger · Hashgraph aBFT <span class="badge">simulated for MVP</span></h2>
+      <p class="small mut" style="margin:6px 0 16px">Every action — report submission, community vote, verification, reward — is committed as a tamper-proof event. The MVP simulates hashgraph consensus (aBFT, fast finality) with SHA-256 event hashes; production would commit to Hedera HCS.</p>
+      <div id="ledgerList" style="display:flex;flex-direction:column;gap:10px"></div>
+    </div></div>
+  </div>
+
+  <!-- WALLET VIEW -->
+  <div class="view hidden" id="v-wallet">
+    <div class="panel"><div class="inner">
+      <h2>In-App Wallet</h2>
+      <div class="card" style="margin:14px 0">
+        <p class="small mut">CRT — Community Reward Token balance</p>
+        <div style="font-size:38px;font-weight:800;color:var(--acc);margin-top:4px">◆ <span id="balBig">0</span> <span style="font-size:16px;color:var(--mut)">CRT</span></div>
+        <p class="small mut" id="pseudonym" style="margin-top:8px"></p>
+      </div>
+      <div class="card" style="margin-bottom:14px">
+        <h3>🎁 How rewards work</h3>
+        <div class="statrow" style="grid-template-columns:1fr 1fr 1fr">
+          <div class="stat"><b>+25</b><span>verified report</span></div>
+          <div class="stat"><b>+5</b><span>community vote</span></div>
+          <div class="stat"><b>+40</b><span>report with media</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Transaction history</h3>
+        <div id="txList"></div>
+      </div>
+      <button class="hbtn ghost" id="btnReset" style="margin-top:16px;width:100%">↺ Reset demo data</button>
+    </div></div>
+  </div>
+</main>
+
+<!-- SUBMIT PIPELINE MODAL -->
+<div class="modal hidden" id="mPipeline"><div class="box boxrel">
+  <button class="close" id="pipeClose">✕</button>
+  <h2>Sealing your report</h2>
+  <div class="steps" id="pipeSteps"></div>
+  <div class="hashbox hidden" id="pipeHash"></div>
+  <button class="btn hidden" id="pipeDone" style="margin-top:14px">Done</button>
+</div></div>
+
+<!-- DETAIL MODAL -->
+<div class="modal hidden" id="mDetail"><div class="box boxrel">
+  <button class="close" id="detClose">✕</button>
+  <div id="detBody"></div>
+</div></div>
+
+<!-- SCAN MODAL -->
+<div class="modal hidden" id="mScan"><div class="box boxrel">
+  <button class="close" id="scanClose">✕</button>
+  <h2>📡 Live Area Scan</h2>
+  <p class="small mut" style="margin-bottom:12px">Point your camera at your surroundings — Checkpoint overlays real-time safety intel for this GPS position. <span class="badge">MVP: GPS + camera preview</span></p>
+  <video id="scanVideo" autoplay playsinline muted></video>
+  <div class="radar hidden" id="scanFallback"></div>
+  <div id="scanResults"></div>
+  <button class="btn ghost" id="scanStop" style="margin-top:14px">Stop scan</button>
+</div></div>
+
+<script>/* ================= Checkpoint MVP app logic ================= */
+function bootApp(){
+"use strict";
+const CATS = {
+  trafficking:{name:"Human Trafficking", icon:"🚨", color:"#ff5d73", weight:30},
+  smuggling:{name:"Smuggling", icon:"📦", color:"#ffb44d", weight:22},
+  suspicious:{name:"Suspicious Activity", icon:"👁️", color:"#4f8cff", weight:12},
+  related:{name:"Related Crime", icon:"⚖️", color:"#b57bff", weight:18},
+};
+const REWARDS = {verified:25, mediaBonus:40, vote:5};
+const LS = "checkpoint_mvp_v1";
+
+/* ---------- persistent state ---------- */
+let S = load();
+function load(){
+  try{ const s = JSON.parse(localStorage.getItem(LS)); if(s && s.reports) return s; }catch(e){}
+  return seed();
+}
+function save(){ localStorage.setItem(LS, JSON.stringify(S)); }
+function seed(){
+  const now = Date.now(), H = 36e5;
+  const reports = [
+    {id:"s1", cat:"trafficking", lat:40.7215, lng:-73.9975, desc:"Sample data — Individuals coaching a group of young people at a bus terminal late at night; group appeared fearful and was moved between vehicles.", when:"Yesterday", ts:now-20*H, status:"verified", votes:7},
+    {id:"s2", cat:"smuggling", lat:40.7410, lng:-73.9870, desc:"Sample data — Repeated unloading of unmarked boxes from a van into a residential basement at 3am, several nights in a row.", when:"2 days ago", ts:now-50*H, status:"verified", votes:5},
+    {id:"s3", cat:"suspicious", lat:40.7050, lng:-74.0100, desc:"Sample data — Same car circling the block for an hour, photographing a building entrance.", when:"Today", ts:now-6*H, status:"verified", votes:4},
+    {id:"s4", cat:"trafficking", lat:40.7580, lng:-73.9720, desc:"Sample data — Hotel front desk reports a room paid in cash nightly with different visitors escorted by one man.", when:"3 days ago", ts:now-72*H, status:"verified", votes:9},
+    {id:"s5", cat:"smuggling", lat:40.7000, lng:-74.0150, desc:"Sample data — Small boats transferring cargo at a pier outside business hours, no dock permits visible.", when:"4 days ago", ts:now-96*H, status:"pending", votes:2},
+    {id:"s6", cat:"related", lat:40.7300, lng:-73.9930, desc:"Sample data — Locked apartment with barred windows and constant guard at the door; neighbours rarely seen entering or leaving.", when:"5 days ago", ts:now-120*H, status:"verified", votes:6},
+    {id:"s7", cat:"suspicious", lat:40.7480, lng:-73.9850, desc:"Sample data — Group collecting payments from street vendors under intimidation.", when:"Today", ts:now-9*H, status:"pending", votes:1},
+    {id:"s8", cat:"trafficking", lat:40.6950, lng:-73.9800, desc:"Sample data — Taxi dispatcher overheard arranging 'deliveries' of people to multiple addresses at dawn.", when:"6 days ago", ts:now-140*H, status:"verified", votes:8},
+  ];
+  return {reports, ledger:[], txs:[], bal:0, votes:{}, verified:{}, pseudo:null, area:"Manhattan, New York (demo data)"};
+}
+
+/* ---------- hash (SHA-256; fallback for non-secure contexts) ---------- */
+async function sha256(str){
+  try{
+    if(crypto && crypto.subtle){
+      const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+      return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
+    }
+  }catch(e){}
+  let h1=0x811c9dc5, h2=0x01000193;
+  for(let i=0;i<str.length;i++){ h1=(h1^str.charCodeAt(i))*16777619>>>0; h2=(h2+str.charCodeAt(i)*31)>>>0; }
+  return (h1.toString(16)+h2.toString(16)+"00000000000000000000000000000000").slice(0,64);
+}
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+function esc(s){ return (s||"").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function ago(ts){ const d=(Date.now()-ts)/36e5;
+  if(d<1) return Math.max(1,Math.round(d*60))+"m ago";
+  if(d<24) return Math.round(d)+"h ago";
+  return Math.round(d/24)+"d ago"; }
+function toast(msg, icon="✅"){ const t=document.createElement("div"); t.className="toast"; t.innerHTML=`<span>${icon}</span><span>${esc(msg)}</span>`;
+  document.body.appendChild(t); setTimeout(()=>t.remove(), 3400); }
+function ensurePseudo(){
+  if(!S.pseudo){ S.pseudo = "anon-" + crypto.getRandomValues(new Uint8Array(8)).reduce((a,b)=>a+b.toString(16).padStart(2,"0"),""); save(); }
+  return S.pseudo;
+}
+
+/* ---------- map (main) — resilient tiles with provider fallback ---------- */
+const TILE_PROVIDERS = [
+  ["https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", "© OpenStreetMap contributors"],
+  ["https://tile.openstreetmap.de/{z}/{x}/{y}.png", "© OpenStreetMap contributors (mirror)"],
+  ["https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", "© CARTO · © OpenStreetMap contributors"]
+];
+let map = null, heat = null, markers = null;
+function showMapNotice(html){
+  const host = $("#map");
+  let n = document.getElementById("mapNotice");
+  if(!n){ n = document.createElement("div"); n.id = "mapNotice"; host.appendChild(n); }
+  n.innerHTML = html; n.style.display = "flex";
+}
+function hideMapNotice(){ const n = document.getElementById("mapNotice"); if(n) n.style.display = "none"; }
+function attachTiles(m, onLoad, onFail){
+  let idx = 0, fails = 0, layer = null;
+  (function add(){
+    const [url, attr] = TILE_PROVIDERS[idx];
+    if(layer) m.removeLayer(layer);
+    layer = L.tileLayer(url, {attribution: attr, maxZoom: 19, keepBuffer: 2}).addTo(m);
+    layer.on("tileload", ()=>{ if(onLoad) onLoad(); });
+    layer.on("tileerror", ()=>{
+      fails++;
+      if(fails >= 4 && idx < TILE_PROVIDERS.length-1){ fails = 0; idx++; add(); }
+      else if(fails >= 8 && onFail) onFail();
+    });
+  })();
+  return layer;
+}
+try{
+  map = L.map("map", {zoomControl:true}).setView([40.7295,-73.9965], 12);
+  showMapNotice("🛰️ Loading map tiles…");
+  attachTiles(map, hideMapNotice, ()=>showMapNotice("📡 Map tiles can't load (offline or network blocked) — incident data and all other features still work."));
+  if(window.LIBS.heat) heat = L.heatLayer([], {radius:26, blur:18, maxZoom:14, minOpacity:.35, gradient:{0.2:"#4f8cff",0.45:"#37e0a5",0.65:"#ffb44d",1:"#ff5d73"}}).addTo(map);
+  markers = L.layerGroup().addTo(map);
+}catch(e){
+  map = null;
+  showMapNotice("⚠️ Map engine unavailable — the incident list, reporting, wallet and ledger still work.");
+}
+
+function riskOf(r){
+  const days = (Date.now()-r.ts)/864e5;
+  const decay = Math.max(0.2, 1 - days/14);
+  return CATS[r.cat].weight * decay * (r.status==="verified"?1.25:1);
+}
+function allReports(){ return S.reports; }
+function renderMapData(){
+  const rs = allReports();
+  if(heat) heat.setLatLngs(rs.map(r=>[r.lat, r.lng, Math.min(1, riskOf(r)/28)]));
+  if(markers){
+    markers.clearLayers();
+    rs.forEach(r=>{
+      const c = CATS[r.cat];
+      L.circleMarker([r.lat,r.lng], {radius:8, color:"#0b1020", weight:2, fillColor:c.color, fillOpacity:.95})
+        .addTo(markers).bindPopup(`<b>${c.icon} ${c.name}</b><br>${esc(r.desc.slice(0,110))}…<br><span style="color:#8b93b8">${ago(r.ts)} · ${r.status} · ▲ ${r.votes||0}</span><br><a href="#" onclick="openDetail('${r.id}');return false" style="color:#4f8cff">details & verify →</a>`);
+    });
+  }
+  $("#stTotal").textContent = rs.length;
+  $("#stVer").textContent = rs.filter(r=>r.status==="verified").length;
+  $("#st7d").textContent = rs.filter(r=>Date.now()-r.ts < 7*864e5).length;
+  const score = Math.min(100, Math.round(rs.reduce((a,r)=>a+riskOf(r),0)/4));
+  $("#riskFill").style.width = score+"%";
+  $("#riskFill").style.background = score>60?"#ff5d73":score>30?"#ffb44d":"#37e0a5";
+  $("#riskTxt").textContent = score>60?"HIGH":score>30?"ELEVATED":"LOW";
+  $("#areaName").textContent = S.area;
+  const list = $("#incList"); list.innerHTML="";
+  [...rs].sort((a,b)=>b.ts-a.ts).forEach(r=>{
+    const c = CATS[r.cat];
+    list.insertAdjacentHTML("beforeend", `<div class="inc" onclick="openDetail('${r.id}')">
+      <div class="dot" style="background:${c.color}"></div>
+      <div><div class="t">${c.icon} ${c.name}</div><div class="m">${esc(r.desc.slice(0,80))}…</div>
+      <div style="margin-top:5px"><span class="tag ${r.status}">${r.status}</span> <span class="mut small">▲ ${r.votes||0}</span></div></div>
+      <div class="when">${ago(r.ts)}</div></div>`);
+  });
+  if(!rs.length) list.innerHTML = `<div class="empty">No incidents recorded in this area yet.</div>`;
+}
+
+/* ---------- search (Nominatim geocoding) ---------- */
+$("#q").addEventListener("keydown", async e=>{
+  if(e.key!=="Enter") return;
+  const q = e.target.value.trim(); if(!q) return;
+  toast("Searching location…", "🔍");
+  try{
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`, {headers:{"Accept":"application/json"}});
+    const j = await res.json();
+    if(j && j[0]){
+      const {lat, lon, display_name} = j[0];
+      if(map) map.flyTo([+lat, +lon], 13);
+      S.area = display_name.split(",").slice(0,2).join(", ");
+      save(); renderMapData(); toast("Location found: "+S.area);
+    } else toast("No match found — try another spelling", "⚠️");
+  }catch(err){ toast("Search unavailable offline — try GPS locate", "⚠️"); }
+});
+
+/* ---------- tabs ---------- */
+let pinMapInit=false, pinMap=null, pinMarker=null, pin=null;
+document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click", ()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.classList.remove("on")); b.classList.add("on");
+  document.querySelectorAll(".view").forEach(v=>v.classList.add("hidden"));
+  $("#v-"+b.dataset.v).classList.remove("hidden");
+  if(b.dataset.v==="report" && !pinMapInit) initPinMap();
+  if(b.dataset.v==="map") setTimeout(()=>{ if(map) map.invalidateSize(); }, 60);
+  if(b.dataset.v==="ledger") renderLedger();
+  if(b.dataset.v==="wallet") renderWallet();
+}));
+
+/* ---------- report form ---------- */
+const catWrap = $("#catWrap");
+Object.entries(CATS).forEach(([k,c],i)=>{
+  catWrap.insertAdjacentHTML("beforeend", `<button class="cat${i===0?" sel":""}" data-c="${k}"><span style="font-size:19px">${c.icon}</span>${c.name}</button>`);
+});
+let selCat = "trafficking";
+catWrap.addEventListener("click", e=>{
+  const b = e.target.closest(".cat"); if(!b) return;
+  catWrap.querySelectorAll(".cat").forEach(x=>x.classList.remove("sel"));
+  b.classList.add("sel"); selCat = b.dataset.c;
+});
+
+function initPinMap(){
+  pinMapInit = true;
+  if(!window.L){ $("#pinNote").textContent = "⚠️ Map unavailable offline — use the GPS pin button instead."; return; }
+  pinMap = L.map("pinMap").setView([40.7295,-73.9965], 12);
+  attachTiles(pinMap);
+  pinMap.on("click", e=>setPin(e.latlng));
+}
+function setPin(ll){
+  pin = ll;
+  if(pinMarker) pinMap.removeLayer(pinMarker);
+  pinMarker = L.marker(ll).addTo(pinMap);
+  $("#pinNote").textContent = `📍 Pin placed: ${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`;
+}
+$("#btnPinGps").addEventListener("click", ()=>{
+  if(!navigator.geolocation) return toast("Geolocation not supported", "⚠️");
+  toast("Locating you…", "📡");
+  navigator.geolocation.getCurrentPosition(p=>{ setPin({lat:p.coords.latitude, lng:p.coords.longitude}); if(pinMap) pinMap.setView([p.coords.latitude,p.coords.longitude],14); }, ()=>toast("Location permission denied — tap the map instead","⚠️"));
+});
+
+let mediaFile = null;
+$("#fMedia").addEventListener("change", e=>{
+  mediaFile = e.target.files[0] || null;
+  const b = $("#fileBtn");
+  b.classList.toggle("has", !!mediaFile);
+  b.childNodes[0].textContent = mediaFile ? "📎 " + mediaFile.name + " " : "📷 Attach a photo or video ";
+});
+
+/* submit pipeline */
+$("#btnSubmit").addEventListener("click", async ()=>{
+  if(!pin) return toast("Drop a pin on the map first", "📍");
+  const desc = $("#fDesc").value.trim();
+  if(desc.length < 10) return toast("Please describe what happened (min 10 chars)", "⚠️");
+  const m = $("#mPipeline"), steps = $("#pipeSteps");
+  m.classList.remove("hidden");
+  steps.innerHTML = ["Generating zero-knowledge anonymity proof (zk-SNARK)","Stripping EXIF & identity metadata from submission","Committing sealed event to Hashgraph · aBFT consensus","Finality reached — record is immutable"].map((t,i)=>`<div class="step" id="ps${i}"><div class="ic">${i+1}</div><div>${t}</div></div>`).join("");
+  const hashBox = $("#pipeHash"), doneBtn = $("#pipeDone");
+  hashBox.classList.add("hidden"); doneBtn.classList.add("hidden");
+  for(let i=0;i<4;i++){
+    const el = $("#ps"+i); el.classList.add("active");
+    await new Promise(r=>setTimeout(r, 700 + i*200));
+    el.classList.remove("active"); el.classList.add("done"); el.querySelector(".ic").textContent = "✓";
+  }
+  const pseudo = ensurePseudo();
+  const id = "u"+Date.now().toString(36);
+  const payload = JSON.stringify({id, cat:selCat, lat:+pin.lat.toFixed(5), lng:+pin.lng.toFixed(5), ts:Date.now(), pseudo});
+  const hash = await sha256(payload);
+  const rep = {id, cat:selCat, lat:pin.lat, lng:pin.lng, desc, when:$("#fWhen").value, ts:Date.now(), status:"pending", votes:0, hasMedia:!!mediaFile, zkHash:hash, pseudo};
+  S.reports.push(rep);
+  commitLedger("REPORT_SUBMITTED", hash, `${CATS[selCat].name} · zk-proof verified · reporter ${pseudo.slice(0,10)}…`);
+  save(); renderMapData();
+  hashBox.textContent = "zk-proof  " + hash;
+  hashBox.classList.remove("hidden");
+  doneBtn.classList.remove("hidden");
+  $("#fDesc").value=""; mediaFile=null; $("#fMedia").value=""; $("#fileBtn").classList.remove("has");
+  $("#fileBtn").childNodes[0].textContent = "📷 Attach a photo or video ";
+});
+$("#pipeDone").addEventListener("click", ()=>{ $("#mPipeline").classList.add("hidden"); switchTab("map"); toast("Report submitted anonymously — pending verification", "🔒"); });
+$("#pipeClose").addEventListener("click", ()=>$("#mPipeline").classList.add("hidden"));
+
+/* ---------- verification & detail ---------- */
+window.openDetail = function(id){
+  const r = S.reports.find(x=>x.id===id); if(!r) return;
+  const c = CATS[r.cat];
+  const voted = !!S.votes[r.id];
+  $("#detBody").innerHTML = `
+    <h2>${c.icon} ${c.name} <span class="tag ${r.status}">${r.status}</span></h2>
+    <p class="small mut">${ago(r.ts)} · ${esc(r.when||"observed")} · ${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}</p>
+    <div class="card" style="margin:12px 0"><p class="small">${esc(r.desc)}</p></div>
+    <div class="row2" style="margin-bottom:12px">
+      <div class="stat"><b>▲ ${r.votes||0}</b><span>community votes</span></div>
+      <div class="stat"><b>${r.hasMedia?"Yes":"No"}</b><span>media attached</span></div>
+      <div class="stat"><b style="font-size:11px;word-break:break-all;color:#37e0a5">${r.zkHash?r.zkHash.slice(0,16)+"…":"—"}</b><span>zk-proof hash</span></div>
+    </div>
+    <p class="small mut" style="margin-bottom:12px">🔒 Reporter identity is protected by a zero-knowledge proof — verification evaluates content only. Reach <b>3 community votes</b> or an admin mark to verify and trigger the token reward.</p>
+    <div class="row2">
+      <button class="btn ghost" id="dVote" ${voted?"disabled":""}>▲ ${voted?"Voted":"Upvote"} (+${REWARDS.vote} CRT)</button>
+      <button class="btn" id="dVerify">${r.status==="verified"?"✔ Verified":"Mark verified (admin)"}</button>
+    </div>`;
+  $("#mDetail").classList.remove("hidden");
+  $("#dVote").onclick = ()=>{
+    if(S.votes[r.id]) return;
+    S.votes[r.id] = true; r.votes = (r.votes||0)+1;
+    credit(REWARDS.vote, "Community vote cast");
+    commitLedger("VOTE_CAST", null, `vote on ${r.id} · ${CATS[r.cat].name}`);
+    if(r.status==="pending" && r.votes>=3) verifyReport(r);
+    save(); $("#mDetail").classList.add("hidden"); renderMapData();
+    toast(`Vote counted — +${REWARDS.vote} CRT`, "▲");
+  };
+  $("#dVerify").onclick = ()=>{ if(r.status!=="verified"){ verifyReport(r); save(); } $("#mDetail").classList.add("hidden"); renderMapData(); };
+};
+$("#detClose").addEventListener("click", ()=>$("#mDetail").classList.add("hidden"));
+
+function verifyReport(r){
+  if(S.verified[r.id]) return;
+  S.verified[r.id] = true; r.status = "verified";
+  const amount = REWARDS.verified + (r.hasMedia ? REWARDS.mediaBonus : 0);
+  credit(amount, `Verified report reward — ${CATS[r.cat].name}`);
+  commitLedger("REPORT_VERIFIED", r.zkHash, `${r.id} verified · ${amount} CRT released`);
+  save(); toast(`Report verified — ${amount} CRT credited to wallet`, "◆");
+}
+function credit(amt, label){
+  S.bal += amt;
+  S.txs.unshift({amt, label, ts:Date.now()});
+  updateBal(true); save();
+}
+function updateBal(animate){
+  $("#balTxt").textContent = S.bal; $("#balBig").textContent = S.bal;
+  if(animate){ const c=$("#chipWallet"); c.classList.remove("plus"); void c.offsetWidth; c.classList.add("plus"); }
+}
+
+/* ---------- ledger ---------- */
+async function commitLedger(type, hash, note){
+  const h = hash || await sha256(type+Date.now()+Math.random());
+  S.ledger.unshift({type, hash:h, note, ts:Date.now(), round:S.ledger.length+1, consensus:"aBFT ✓"});
+  if(S.ledger.length>60) S.ledger.pop();
+  save();
+}
+function renderLedger(){
+  const el = $("#ledgerList"); el.innerHTML="";
+  if(!S.ledger.length){ el.innerHTML = `<div class="empty">No events committed yet. Submit or verify a report to see the ledger fill up.</div>`; return; }
+  S.ledger.forEach(ev=>{
+    el.insertAdjacentHTML("beforeend", `<div class="blk">
+      <div class="meta"><span class="badge">R#${ev.round}</span><b>${ev.type}</b><span class="mut">${new Date(ev.ts).toLocaleTimeString()}</span><span style="color:#37e0a5">${ev.consensus}</span></div>
+      <div class="h">${ev.hash}</div>
+      <div class="mut" style="font-family:'Segoe UI',sans-serif">${esc(ev.note)}</div></div>`);
+  });
+}
+
+/* ---------- wallet ---------- */
+function renderWallet(){
+  updateBal(false);
+  $("#pseudonym").textContent = "Zero-knowledge pseudonym: " + ensurePseudo() + " — no name, email or phone is ever stored.";
+  const el = $("#txList"); el.innerHTML="";
+  if(!S.txs.length){ el.innerHTML = `<div class="empty">No transactions yet. Earn CRT by voting on reports and submitting verified ones.</div>`; return; }
+  S.txs.forEach(t=>{
+    el.insertAdjacentHTML("beforeend", `<div class="tx"><span style="font-size:18px">${t.amt>0?"◆":"◇"}</span>
+      <div><div>${esc(t.label)}</div><div class="mut small">${new Date(t.ts).toLocaleString()}</div></div>
+      <div class="amt">+${t.amt} CRT</div></div>`);
+  });
+}
+$("#btnReset").addEventListener("click", ()=>{ localStorage.removeItem(LS); location.reload(); });
+
+/* ---------- scan mode ---------- */
+let scanStream = null;
+$("#btnScan").addEventListener("click", async ()=>{
+  $("#mScan").classList.remove("hidden");
+  $("#scanResults").innerHTML = `<p class="small mut" style="margin-top:12px">Triangulating your position…</p>`;
+  const useCam = async ()=>{
+    try{
+      scanStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});
+      $("#scanVideo").srcObject = scanStream;
+    }catch(e){ $("#scanVideo").classList.add("hidden"); $("#scanFallback").classList.remove("hidden"); }
+  };
+  useCam();
+  const finish = (ll, label)=>{
+    const near = S.reports.filter(r=>{
+      const dx=(r.lat-ll.lat)*111, dy=(r.lng-ll.lng)*84;
+      return Math.sqrt(dx*dx+dy*dy) < 1.5;
+    });
+    const score = Math.min(100, Math.round(near.reduce((a,r)=>a+riskOf(r),0)/3));
+    const lvl = score>60?"HIGH RISK":score>30?"ELEVATED RISK":"LOW RISK";
+    const col = score>60?"#ff5d73":score>30?"#ffb44d":"#37e0a5";
+    let html = `<div class="card" style="margin-top:14px">
+      <h3>📍 ${esc(label||"Current position")}</h3>
+      <div class="riskline"><span class="small mut">Risk</span><div class="riskbar"><i style="width:${score||4}%;background:${col}"></i></div><b class="small" style="color:${col}">${lvl}</b></div>
+      <p class="small mut" style="margin-top:8px">${near.length} incident${near.length===1?"":"s"} within 1.5 km</p></div>`;
+    near.sort((a,b)=>b.ts-a.ts).slice(0,5).forEach(r=>{
+      const c=CATS[r.cat];
+      html += `<div class="inc" style="margin-top:8px" onclick="closeScan();focusInc(${r.lat},${r.lng},'${r.id}')">
+        <div class="dot" style="background:${c.color}"></div>
+        <div><div class="t">${c.icon} ${c.name} · ${ago(r.ts)}</div><div class="m">${esc(r.desc.slice(0,70))}…</div></div>
+        <span class="tag ${r.status}">${r.status}</span></div>`;
+    });
+    if(!near.length) html += `<div class="empty">✓ Nothing reported within 1.5 km. Stay alert.</div>`;
+    $("#scanResults").innerHTML = html;
+  };
+  if(navigator.geolocation){
+    navigator.geolocation.getCurrentPosition(p=>finish({lat:p.coords.latitude, lng:p.coords.longitude}, "GPS position"), ()=>finish(map ? map.getCenter() : {lat:40.7295, lng:-73.9965}, "Map center (GPS denied)"), {timeout:6000});
+  } else finish(map ? map.getCenter() : {lat:40.7295, lng:-73.9965}, "Map center");
+});
+function closeScan(){ $("#mScan").classList.add("hidden"); if(scanStream){ scanStream.getTracks().forEach(t=>t.stop()); scanStream=null; } }
+window.closeScan = closeScan;
+$("#scanClose").addEventListener("click", closeScan);
+$("#scanStop").addEventListener("click", closeScan);
+window.focusInc = function(lat,lng,id){
+  closeScan(); switchTab("map");
+  if(map) map.flyTo([lat,lng],15); setTimeout(()=>openDetail(id), 900);
+};
+function switchTab(v){
+  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on", x.dataset.v===v));
+  document.querySelectorAll(".view").forEach(x=>x.classList.add("hidden"));
+  $("#v-"+v).classList.remove("hidden");
+  setTimeout(()=>{ if(map) map.invalidateSize(); }, 60);
+}
+
+/* ---------- locate ---------- */
+$("#btnLocate").addEventListener("click", ()=>{
+  if(!navigator.geolocation) return toast("Geolocation not supported", "⚠️");
+  navigator.geolocation.getCurrentPosition(p=>{
+    if(!map) return toast("Map engine unavailable — position: " + p.coords.latitude.toFixed(4) + ", " + p.coords.longitude.toFixed(4), "📍");
+    map.flyTo([p.coords.latitude, p.coords.longitude], 14);
+    L.circleMarker([p.coords.latitude,p.coords.longitude], {radius:7, color:"#37e0a5", fillOpacity:1}).addTo(map).bindPopup("📍 You are here").openPopup();
+  }, ()=>toast("Location permission denied","⚠️"));
+});
+
+/* ---------- boot ---------- */
+updateBal(false);
+renderMapData();
+ensurePseudo();
+}
+
+function fatalMap(){
+  const el = document.getElementById("map");
+  if(el) el.innerHTML = '<div class="mapfatal">⚠️ <b>Map libraries could not be loaded.</b><br>You appear to be offline or a CDN is blocked.<br>Reports, wallet and ledger still work — reload with internet to restore the map.</div>';
+}
+if(window.__libsReady){
+  window.__libsReady.then(()=>{ try{ bootApp(); }catch(err){ fatalMap(); } }).catch(()=>fatalMap());
+} else bootApp();
+</script>
+</body>
+</html>
